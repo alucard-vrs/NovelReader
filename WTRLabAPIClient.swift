@@ -1,25 +1,9 @@
 
 @preconcurrency import Foundation
 
-private final class WTRLabRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+enum WTRLabURLSecurity {
 
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard let url = request.url,
-              Self.isTrustedURL(url) else {
-            completionHandler(nil)
-            return
-        }
-
-        completionHandler(request)
-    }
-
-    private static func isTrustedURL(_ url: URL) -> Bool {
+    static func isTrustedURL(_ url: URL) -> Bool {
         guard let components = URLComponents(
             url: url,
             resolvingAgainstBaseURL: false
@@ -35,6 +19,37 @@ private final class WTRLabRedirectDelegate: NSObject, URLSessionTaskDelegate, @u
         }
 
         return true
+    }
+
+    static func validatedContentURL(from value: String) throws -> URL {
+        guard let url = URL(
+            string: value,
+            relativeTo: URL(string: "https://wtr-lab.com")
+        )?.absoluteURL,
+        isTrustedURL(url) else {
+            throw WTRLabError.invalidURL
+        }
+
+        return url
+    }
+}
+
+private final class WTRLabRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              WTRLabURLSecurity.isTrustedURL(url) else {
+            completionHandler(nil)
+            return
+        }
+
+        completionHandler(request)
     }
 }
 
@@ -56,28 +71,6 @@ struct WTRLabAPIClient: Sendable {
             delegate: redirectDelegate,
             delegateQueue: nil
         )
-    }
-
-    private func validatedContentURL(from value: String) throws -> URL {
-        guard let url = URL(
-            string: value,
-            relativeTo: URL(string: "https://wtr-lab.com")
-        )?.absoluteURL,
-        let components = URLComponents(
-            url: url,
-            resolvingAgainstBaseURL: false
-        ),
-        let scheme = components.scheme?.lowercased(),
-        let host = components.host?.lowercased(),
-        scheme == "https",
-        host == "wtr-lab.com" || host.hasSuffix(".wtr-lab.com"),
-        components.user == nil,
-        components.password == nil,
-        components.port == nil || components.port == 443 else {
-            throw WTRLabError.invalidURL
-        }
-
-        return url
     }
 
     func fetchChapter(
@@ -230,7 +223,7 @@ struct WTRLabAPIClient: Sendable {
             "WTR-LAB CONTENT URL RECEIVED"
         )
 
-        let contentURL = try validatedContentURL(
+        let contentURL = try WTRLabURLSecurity.validatedContentURL(
             from: contentURLString
         )
 
