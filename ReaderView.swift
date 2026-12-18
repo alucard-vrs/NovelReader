@@ -2,54 +2,379 @@ import SwiftUI
 
 struct ReaderView: View {
     @StateObject private var playback = SpeechPlaybackManager()
+    @StateObject private var wtrLabSession = WTRLabSession()
     @StateObject private var wtrLabAuthManager = WTRLabAuthManager()
-    @State private var isShowingWTRLabLogin = false
-    @State private var text =
-        "Paste a few paragraphs here, then tap Start Reading. Lock the iPhone to check that playback continues."
+    @AppStorage("novelReaderDarkMode") private var isDarkMode = false
+    @State private var text = "Paste a few paragraphs here, then tap Play to start listening."
     @State private var urlString = ""
     @State private var currentChapter: Chapter?
     @State private var nextChapterURL: URL?
     @State private var isLoading = false
     @State private var loadingError: String?
+    @State private var showWTRLabLogin = false
+    @FocusState private var urlFieldFocused: Bool
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ChapterURLInput(
-                        urlString: $urlString,
-                        isLoading: isLoading,
-                        loadingError: loadingError,
-                        wtrLabAuthManager: wtrLabAuthManager,
-                        openWTRLabLogin: { isShowingWTRLabLogin = true },
-                        loadChapter: loadChapter
-                    )
-
-                    SpeechControls(playback: playback)
-
-                    ChapterContentEditor(
-                        text: editableText,
-                        chapter: currentChapter
-                    )
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    wtrLabAuthCard
+                    sourceCard
+                    playerCard
+                    chapterCard
                 }
-                .padding()
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
-            .navigationTitle("NovelReader")
-            .task {
-                await wtrLabAuthManager.restoreSession()
-            }
-            .sheet(isPresented: $isShowingWTRLabLogin) {
-                WTRLabLoginView(authManager: wtrLabAuthManager)
-            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .toolbar(.hidden, for: .navigationBar)
             .onChange(of: playback.completedChapterID) { _, completedChapterID in
                 guard let currentChapter,
                       completedChapterID == currentChapter.id,
                       let nextChapterURL else {
                     return
                 }
-
                 loadChapter(from: nextChapterURL.absoluteString, automaticallyStart: true)
             }
+            .onChange(of: wtrLabAuthManager.cookie) { _, newCookie in
+                wtrLabSession.cookie = newCookie
+            }
+            .task {
+                await wtrLabAuthManager.restoreSession()
+                wtrLabSession.cookie = wtrLabAuthManager.cookie
+            }
+            .sheet(isPresented: $showWTRLabLogin, onDismiss: {
+                wtrLabSession.cookie = wtrLabAuthManager.cookie
+            }) {
+                WTRLabLoginView(authManager: wtrLabAuthManager)
+            }
+        }
+        .tint(.indigo)
+        .preferredColorScheme(isDarkMode ? .dark : .light)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image("NovelReaderLogo")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityLabel("NovelReader logo")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("NovelReader")
+                    .font(.title2.bold())
+                    .tracking(-0.5)
+                Text("Your stories, read aloud")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                isDarkMode.toggle()
+            } label: {
+                Image(systemName: isDarkMode ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isDarkMode ? Color.yellow : Color.indigo)
+                    .frame(width: 42, height: 42)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isDarkMode ? "Switch to light mode" : "Switch to dark mode")
+            .accessibilityHint("Changes NovelReader's appearance")
+        }
+    }
+
+
+    private var wtrLabAuthCard: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: wtrLabAuthManager.hasSavedSession ? "checkmark.shield.fill" : "lock.shield")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(wtrLabAuthManager.hasSavedSession ? Color.green : Color.indigo)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        (wtrLabAuthManager.hasSavedSession ? Color.green : Color.indigo).opacity(0.11),
+                        in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("WTR-LAB account")
+                        .font(.headline)
+                    Text(wtrLabAuthManager.hasSavedSession ? "Session available on this device" : "Sign in once to save your session securely")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtrLabAuthManager.statusMessage)
+                        .font(.caption2)
+                        .foregroundStyle(wtrLabAuthManager.hasSavedSession ? Color.green : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    showWTRLabLogin = true
+                } label: {
+                    Label(wtrLabAuthManager.hasSavedSession ? "Refresh sign-in" : "Sign in to WTR-LAB", systemImage: "person.crop.circle.badge.checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.indigo)
+
+                if wtrLabAuthManager.hasSavedSession {
+                    Button(role: .destructive) {
+                        Task {
+                            await wtrLabAuthManager.signOut()
+                            wtrLabSession.cookie = ""
+                        }
+                    } label: {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .frame(width: 44, height: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Sign out of WTR-LAB")
+                }
+            }
+        }
+        .padding(16)
+        .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.045), lineWidth: 1)
+        }
+    }
+
+    private var sourceCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionHeading("Add a chapter", subtitle: "Paste a webpage link to begin.", icon: "link")
+
+            HStack(spacing: 10) {
+                Image(systemName: "link")
+                    .foregroundStyle(.secondary)
+                TextField("Paste chapter URL", text: $urlString)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .submitLabel(.go)
+                    .focused($urlFieldFocused)
+                    .onSubmit { loadChapter() }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Button(action: loadChapter) {
+                HStack(spacing: 9) {
+                    if isLoading {
+                        ProgressView().tint(.white)
+                        Text("Loading chapter…")
+                    } else {
+                        Image(systemName: "arrow.down.to.line")
+                        Text("Load chapter")
+                    }
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .foregroundStyle(.white)
+                .background(
+                    LinearGradient(
+                        colors: [Color.indigo, Color(red: 0.39, green: 0.31, blue: 0.86)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(isLoading || urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let loadingError {
+                Label(loadingError, systemImage: "exclamationmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(17)
+        .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.045), lineWidth: 1)
+        }
+    }
+
+    private var playerCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Label("NOW PLAYING", systemImage: "waveform")
+                    .font(.caption.weight(.bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.indigo)
+                Spacer()
+                Text(playback.playbackState == .playing ? "Playing" : playback.canPlay ? "Ready" : "Waiting")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(playback.playbackState == .playing ? Color.green.opacity(0.13) : Color.secondary.opacity(0.10)))
+                    .foregroundStyle(playback.playbackState == .playing ? Color.green : Color.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(playback.currentChapter?.title ?? currentChapter?.title ?? "Ready when you are")
+                    .font(.title3.bold())
+                    .tracking(-0.3)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(playback.canPlay ? playback.progressDescription : "Load a chapter or paste text below")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            ProgressView(value: playback.progress)
+                .tint(.indigo)
+                .scaleEffect(x: 1, y: 1.35, anchor: .center)
+                .accessibilityLabel("Chapter progress")
+
+            HStack(spacing: 0) {
+                playerButton("backward.end.fill", label: "Previous chunk", action: playback.previous, size: 18)
+                Spacer(minLength: 8)
+                playerButton("gobackward.5", label: "Rewind", action: playback.rewindApproximatelyFiveSeconds, size: 20)
+                Spacer(minLength: 8)
+                Button(action: playback.playPause) {
+                    Image(systemName: playback.playbackState == .playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 23, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 66, height: 66)
+                        .background(
+                            LinearGradient(colors: [Color.indigo, Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: Circle()
+                        )
+                        .shadow(color: Color.indigo.opacity(0.25), radius: 12, x: 0, y: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playback.playbackState == .playing ? "Pause" : "Play")
+                .disabled(!playback.canPlay)
+                Spacer(minLength: 8)
+                playerButton("goforward.5", label: "Forward", action: playback.forwardApproximatelyFiveSeconds, size: 20)
+                Spacer(minLength: 8)
+                playerButton("forward.end.fill", label: "Next chunk", action: playback.next, size: 18)
+            }
+            .disabled(!playback.canPlay)
+
+            Divider()
+
+            VStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "speedometer")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("Reading speed")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text(String(format: "%.2fx", playback.rate / 0.5))
+                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.indigo)
+                        }
+                        Slider(value: Binding(get: { playback.rate }, set: { playback.setRate($0) }), in: 0.35...1.0, step: 0.025)
+                            .tint(.indigo)
+                            .accessibilityLabel("Playback speed")
+                    }
+                }
+
+                NavigationLink {
+                    VoicePickerView(playbackManager: playback)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "waveform.badge.mic")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.indigo)
+                            .frame(width: 24)
+                        Text("Voice and pronunciation")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                HStack {
+                    Label("Background audio", systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop", systemImage: "stop.fill", action: playback.stop)
+                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!playback.canPlay)
+                }
+            }
+
+            if let error = playback.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .background(.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.045), lineWidth: 1)
+        }
+    }
+
+    private var chapterCard: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .center) {
+                sectionHeading("Chapter text", subtitle: currentChapter == nil ? "Paste text or edit the loaded content." : "The current chapter is kept in memory.", icon: "text.alignleft")
+                Spacer(minLength: 4)
+                if currentChapter != nil {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.title3)
+                }
+            }
+
+            TextEditor(text: editableText)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 220)
+                .padding(10)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+                }
+
+            HStack(spacing: 6) {
+                Image(systemName: "memorychip")
+                Text("Not saved to a permanent chapter library")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(17)
+        .background(.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.045), lineWidth: 1)
         }
     }
 
@@ -65,19 +390,48 @@ struct ReaderView: View {
         )
     }
 
+    private func sectionHeading(_ title: String, subtitle: String, icon: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.indigo)
+                .frame(width: 36, height: 36)
+                .background(Color.indigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.headline)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func playerButton(_ symbol: String, label: String, action: @escaping () -> Void, size: CGFloat) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 38, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
     private func loadChapter() {
+        urlFieldFocused = false
         loadChapter(from: urlString, automaticallyStart: false)
     }
 
     private func loadChapter(from sourceURL: String, automaticallyStart: Bool) {
-        guard !isLoading else {
-            return
-        }
-
+        guard !isLoading else { return }
         isLoading = true
         loadingError = nil
 
         Task {
+            defer { isLoading = false }
             do {
                 let trimmedURL = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
                 let requestedURL = URL(string: trimmedURL)
@@ -85,14 +439,11 @@ struct ReaderView: View {
                 let article: ExtractedArticle
 
                 if let requestedURL, WTRLabExtractor.supports(requestedURL) {
-                    guard !wtrLabAuthManager.cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    guard !wtrLabSession.cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         throw WTRLabError.missingCookie
                     }
                     pageURL = requestedURL
-                    article = try await WTRLabExtractor().extract(
-                        from: requestedURL,
-                        cookie: wtrLabAuthManager.cookie
-                    )
+                    article = try await WTRLabExtractor().extract(from: requestedURL, cookie: wtrLabSession.cookie)
                 } else {
                     let page = try await WebPageLoader().loadPage(from: sourceURL)
                     pageURL = page.url
@@ -101,23 +452,13 @@ struct ReaderView: View {
                     }.value
                 }
 
-                guard !Task.isCancelled else {
-                    return
-                }
-
-                let chapter = Chapter(
-                    id: UUID(),
-                    url: pageURL,
-                    title: article.title,
-                    text: article.text
-                )
+                guard !Task.isCancelled else { return }
+                let chapter = Chapter(id: UUID(), url: pageURL, title: article.title, text: article.text)
                 currentChapter = chapter
                 nextChapterURL = article.nextURL
                 text = article.text
                 playback.load(chapter: chapter)
-                if automaticallyStart {
-                    playback.start()
-                }
+                if automaticallyStart { playback.start() }
             } catch is CancellationError {
                 return
             } catch let error as LocalizedError {
@@ -125,201 +466,6 @@ struct ReaderView: View {
             } catch {
                 loadingError = "The chapter could not be loaded."
             }
-
-            isLoading = false
         }
-    }
-
-}
-
-private struct ChapterURLInput: View {
-    @Binding var urlString: String
-    let isLoading: Bool
-    let loadingError: String?
-    @ObservedObject var wtrLabAuthManager: WTRLabAuthManager
-    let openWTRLabLogin: () -> Void
-    let loadChapter: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Chapter URL")
-                .font(.headline)
-
-            TextField("https://example.com/chapter-1", text: $urlString)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .textFieldStyle(.roundedBorder)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("WTR-LAB")
-                    .font(.subheadline.weight(.semibold))
-
-                Text(wtrLabAuthManager.statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(
-                        wtrLabAuthManager.hasSavedSession
-                            ? Color.secondary
-                            : Color.orange
-                    )
-
-                HStack {
-                    Button(wtrLabAuthManager.hasSavedSession ? "Refresh Login" : "Sign in to WTR-LAB", action: openWTRLabLogin)
-                        .buttonStyle(.bordered)
-
-                    if wtrLabAuthManager.hasSavedSession {
-                        Button("Sign Out", role: .destructive) {
-                            Task { await wtrLabAuthManager.signOut() }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-            }
-
-            Button(action: loadChapter) {
-                if isLoading {
-                    HStack {
-                        ProgressView()
-                        Text("Loading Chapter")
-                    }
-                } else {
-                    Text("Load Chapter")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(isLoading)
-
-            if let loadingError {
-                Text(loadingError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-    }
-}
-
-private struct ChapterContentEditor: View {
-    @Binding var text: String
-    let chapter: Chapter?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let chapter {
-                Text(chapter.title)
-                    .font(.headline)
-
-                Text("Downloaded webpage")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Manual Text")
-                    .font(.headline)
-
-                Text("Paste text to read it without loading a webpage.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            TextEditor(text: $text)
-                .frame(minHeight: 280)
-                .padding(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(.quaternary)
-                )
-        }
-    }
-}
-
-private struct SpeechControls: View {
-    @ObservedObject var playback: SpeechPlaybackManager
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text(playback.currentChapter?.title ?? "Manual Text")
-                .font(.headline)
-                .lineLimit(2)
-
-            Text(playback.progressDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Reading position \(playback.progressDescription)")
-
-            ProgressView(value: playback.progress)
-                .accessibilityLabel("Chapter progress")
-
-            HStack(spacing: 16) {
-                PlaybackButton("backward.end", label: "Previous chunk", action: playback.previous)
-                PlaybackButton("gobackward.5", label: "Rewind approximately 5 seconds", action: playback.rewindApproximatelyFiveSeconds)
-                PlaybackButton(
-                    playback.playbackState == .playing ? "pause.fill" : "play.fill",
-                    label: playback.playbackState == .playing ? "Pause" : "Play",
-                    action: playback.playPause
-                )
-                PlaybackButton("goforward.5", label: "Forward approximately 5 seconds", action: playback.forwardApproximatelyFiveSeconds)
-                PlaybackButton("forward.end", label: "Next chunk", action: playback.next)
-            }
-            .disabled(!playback.canPlay)
-
-            Button(action: playback.stop) {
-                Label("Stop", systemImage: "stop.fill")
-            }
-            .buttonStyle(.bordered)
-            .disabled(!playback.canPlay)
-            .accessibilityLabel("Stop playback")
-
-            HStack {
-                Text("Speed")
-
-                Slider(
-                    value: Binding(
-                        get: { playback.rate },
-                        set: { playback.setRate($0) }
-                    ),
-                    in: 0.35...1.0,
-                    step: 0.025
-                )
-                .accessibilityLabel("Playback speed")
-
-                Text(String(format: "%.2fx", playback.rate / 0.5))
-                    .monospacedDigit()
-                    .frame(width: 48)
-            }
-
-            NavigationLink {
-                VoicePickerView(playbackManager: playback)
-            } label: {
-                Label("Voice", systemImage: "waveform")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Choose voice")
-
-            if let error = playback.errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-    }
-}
-
-private struct PlaybackButton: View {
-    let systemImage: String
-    let label: String
-    let action: () -> Void
-
-    init(_ systemImage: String, label: String, action: @escaping () -> Void) {
-        self.systemImage = systemImage
-        self.label = label
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(minWidth: 28, minHeight: 28)
-        }
-        .buttonStyle(.bordered)
-        .accessibilityLabel(label)
     }
 }
