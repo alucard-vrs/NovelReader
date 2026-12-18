@@ -1,4 +1,57 @@
+
 @preconcurrency import Foundation
+
+enum WTRLabURLSecurity {
+
+    static func isTrustedURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(
+            url: url,
+            resolvingAgainstBaseURL: false
+        ),
+        let scheme = components.scheme?.lowercased(),
+        let host = components.host?.lowercased(),
+        scheme == "https",
+        host == "wtr-lab.com" || host.hasSuffix(".wtr-lab.com"),
+        components.user == nil,
+        components.password == nil,
+        components.port == nil || components.port == 443 else {
+            return false
+        }
+
+        return true
+    }
+
+    static func validatedContentURL(from value: String) throws -> URL {
+        guard let url = URL(
+            string: value,
+            relativeTo: URL(string: "https://wtr-lab.com")
+        )?.absoluteURL,
+        isTrustedURL(url) else {
+            throw WTRLabError.invalidURL
+        }
+
+        return url
+    }
+}
+
+private final class WTRLabRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              WTRLabURLSecurity.isTrustedURL(url) else {
+            completionHandler(nil)
+            return
+        }
+
+        completionHandler(request)
+    }
+}
 
 struct WTRLabAPIClient: Sendable {
 
@@ -11,7 +64,13 @@ struct WTRLabAPIClient: Sendable {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
 
-        self.session = URLSession(configuration: configuration)
+        let redirectDelegate = WTRLabRedirectDelegate()
+
+        self.session = URLSession(
+            configuration: configuration,
+            delegate: redirectDelegate,
+            delegateQueue: nil
+        )
     }
 
     func fetchChapter(
@@ -25,11 +84,6 @@ struct WTRLabAPIClient: Sendable {
         ).isEmpty else {
             throw WTRLabError.missingCookie
         }
-
-        // =========================================================
-        // STEP 1
-        // POST /api/reader/get
-        // =========================================================
 
         guard let apiURL = URL(
             string: "https://wtr-lab.com/api/reader/get"
@@ -100,10 +154,6 @@ struct WTRLabAPIClient: Sendable {
             httpResponse.statusCode
         )
 
-        // =========================================================
-        // Parse Step 1 manually
-        // =========================================================
-
         let metadataObject: Any
 
         do {
@@ -144,7 +194,6 @@ struct WTRLabAPIClient: Sendable {
             throw WTRLabError.apiReturnedFailure
         }
 
-        // content_url is at the ROOT level.
         guard let contentURLValue =
                 metadata["content_url"] else {
 
@@ -174,28 +223,13 @@ struct WTRLabAPIClient: Sendable {
             "WTR-LAB CONTENT URL RECEIVED"
         )
 
-        var finalContentURLString =
-            contentURLString
+        let contentURL = try WTRLabURLSecurity.validatedContentURL(
+            from: contentURLString
+        )
 
-        if finalContentURLString.hasPrefix("/") {
-            finalContentURLString =
-                "https://wtr-lab.com" +
-                finalContentURLString
-        }
-
-        guard let contentURL =
-                URL(string: finalContentURLString) else {
-
-            throw WTRLabError.invalidURL
-        }
-
-        // =========================================================
-        // STEP 2
-        // GET content_url
-        // =========================================================
-
-        var contentRequest =
-            URLRequest(url: contentURL)
+        var contentRequest = URLRequest(
+            url: contentURL
+        )
 
         contentRequest.httpMethod = "GET"
         contentRequest.timeoutInterval = 30
@@ -248,10 +282,6 @@ struct WTRLabAPIClient: Sendable {
             "WTR-LAB STEP 2 STATUS:",
             contentHTTPResponse.statusCode
         )
-
-        // =========================================================
-        // Parse Step 2 manually
-        // =========================================================
 
         let contentObject: Any
 
@@ -314,10 +344,6 @@ struct WTRLabAPIClient: Sendable {
             throw WTRLabError.missingChapterData
         }
 
-        // =========================================================
-        // Body
-        // =========================================================
-
         guard let body =
                 chapterData["body"] as? [String] else {
 
@@ -332,17 +358,9 @@ struct WTRLabAPIClient: Sendable {
             throw WTRLabError.emptyBody
         }
 
-        // =========================================================
-        // Title
-        // =========================================================
-
         let title =
             chapterData["title"] as? String
             ?? "Chapter \(chapterNumber)"
-
-        // =========================================================
-        // Glossary
-        // =========================================================
 
         var glossaryTerms: [[String]] = []
 
@@ -356,17 +374,15 @@ struct WTRLabAPIClient: Sendable {
             }
         }
 
-        let glossary =
-            WTRLabGlossaryData(
-                terms: glossaryTerms
-            )
+        let glossary = WTRLabGlossaryData(
+            terms: glossaryTerms
+        )
 
-        let chapter =
-            WTRLabChapterData(
-                body: body,
-                title: title,
-                glossaryData: glossary
-            )
+        let chapter = WTRLabChapterData(
+            body: body,
+            title: title,
+            glossaryData: glossary
+        )
 
         return WTRLabChapterResponse(
             chapter: chapter
