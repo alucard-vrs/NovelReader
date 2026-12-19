@@ -2,8 +2,7 @@
 import Foundation
 import SwiftData
 
-@MainActor
-final class LibraryStore {
+struct LibraryStore {
     private let context: ModelContext
 
     init(context: ModelContext) {
@@ -12,110 +11,127 @@ final class LibraryStore {
 
     func fetchNovels() throws -> [SavedNovel] {
         let descriptor = FetchDescriptor<SavedNovel>(
-            sortBy: [SortDescriptor(\.lastOpenedAt, order: .reverse)]
+            sortBy: [
+                SortDescriptor(\.lastOpenedAt, order: .reverse),
+                SortDescriptor(\.updatedAt, order: .reverse)
+            ]
         )
 
         return try context.fetch(descriptor)
     }
 
     func findNovel(canonicalURL: String) throws -> SavedNovel? {
-        let normalizedURL = Self.normalizeURL(canonicalURL)
+        let normalized = Self.normalizeURL(canonicalURL)
 
-        var descriptor = FetchDescriptor<SavedNovel>(
+        let descriptor = FetchDescriptor<SavedNovel>(
             predicate: #Predicate {
-                $0.canonicalURL == normalizedURL
+                $0.canonicalURL == normalized
             }
         )
 
-        descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
     func findNovel(novelIdentifier: String) throws -> SavedNovel? {
-        var descriptor = FetchDescriptor<SavedNovel>(
+        let identifier = novelIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let descriptor = FetchDescriptor<SavedNovel>(
             predicate: #Predicate {
-                $0.novelIdentifier == novelIdentifier
+                $0.novelIdentifier == identifier
             }
         )
 
-        descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
+    @discardableResult
     func addNovel(
         title: String,
         url: URL,
         novelIdentifier: String? = nil
     ) throws -> SavedNovel {
-        let normalizedIdentifier = novelIdentifier?
+        let cleanedIdentifier = novelIdentifier?
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let identifier = normalizedIdentifier?.isEmpty == false
-            ? normalizedIdentifier
+        let identifier = cleanedIdentifier?.isEmpty == false
+            ? cleanedIdentifier
             : nil
-
-        if let identifier,
-           let existingNovel = try findNovel(novelIdentifier: identifier) {
-            if !title.isEmpty {
-                existingNovel.title = title
-            }
-
-            existingNovel.updatedAt = .now
-            try context.save()
-            return existingNovel
-        }
 
         let canonicalURL = identifier ?? Self.normalizeURL(url.absoluteString)
 
-        if let existingNovel = try findNovel(canonicalURL: canonicalURL) {
-            existingNovel.novelIdentifier = identifier
-
-            if !title.isEmpty {
-                existingNovel.title = title
-            }
-
-            existingNovel.updatedAt = .now
-            try context.save()
-            return existingNovel
+        if let identifier,
+           let existing = try findNovel(novelIdentifier: identifier) {
+            updateNovel(existing, title: title)
+            return existing
         }
 
+        if let existing = try findNovel(canonicalURL: canonicalURL) {
+            if let identifier {
+                existing.novelIdentifier = identifier
+            }
+
+            updateNovel(existing, title: title)
+            return existing
+        }
+
+        let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
         let novel = SavedNovel(
-            title: title,
+            title: cleanedTitle.isEmpty ? "Untitled Novel" : cleanedTitle,
             canonicalURL: canonicalURL,
-            sourceDomain: url.host ?? "Unknown",
+            sourceDomain: url.host?.replacingOccurrences(
+                of: "www.",
+                with: ""
+            ) ?? "Unknown source",
             novelIdentifier: identifier
         )
 
         context.insert(novel)
         try context.save()
-
+        
         return novel
     }
 
+    @discardableResult
     func addChapter(
         to novel: SavedNovel,
         url: URL,
         title: String,
-        text: String,
+        text: String = "",
         nextURL: URL? = nil
     ) throws -> SavedChapter {
-        if let existingChapter = novel.chapters.first(where: {
-            Self.normalizeURL($0.urlString) == Self.normalizeURL(url.absoluteString)
+        let normalizedURL = Self.normalizeURL(url.absoluteString)
+        let nextURLString = nextURL?.absoluteString
+
+        if let existing = novel.chapters.first(where: {
+            Self.normalizeURL($0.urlString) == normalizedURL
         }) {
-            existingChapter.title = title
-            existingChapter.text = text
-            existingChapter.nextURLString = nextURL?.absoluteString
+            existing.title = title
+            existing.text = ""
+            existing.nextURLString = nextURLString
+
+            existing.orderIndex = Self.extractChapterNumber(
+                from: url.absoluteString,
+                title: title
+            ) ?? existing.orderIndex
+
             novel.updatedAt = .now
+
             try context.save()
-            return existingChapter
+            return existing
         }
+
+        let chapterNumber = Self.extractChapterNumber(
+            from: url.absoluteString,
+            title: title
+        )
 
         let chapter = SavedChapter(
             urlString: url.absoluteString,
             title: title,
-            text: text,
-            nextURLString: nextURL?.absoluteString,
-            orderIndex: novel.chapters.count,
+            text: "",
+            nextURLString: nextURLString,
+            orderIndex: chapterNumber ?? (novel.chapters.count + 1),
             novel: novel
         )
 
@@ -129,8 +145,44 @@ final class LibraryStore {
     }
 
     func fetchChapters(for novel: SavedNovel) -> [SavedChapter] {
-        novel.chapters.sorted {
-            $0.orderIndex < $1.orderIndex
+        for chapter in novel.chapters where !chapter.text.isEmpty {
+            chapter.text = ""
+        }
+
+        try? context.save()
+
+        return novel.chapters.sorted { first, second in
+            let firstNumber = Self.extractChapterNumber(
+                from: first.urlString,
+                title: first.title
+            )
+
+            let secondNumber = Self.extractChapterNumber(
+                from: second.urlString,
+                title: second.title
+            )
+
+            switch (firstNumber, secondNumber) {
+            case let (firstNumber?, secondNumber?):
+                if firstNumber != secondNumber {
+                    return firstNumber < secondNumber
+                }
+
+                return first.title.localizedStandardCompare(second.title) == .orderedAscending
+
+            case (_?, nil):
+                return true
+
+            case (nil, _?):
+                return false
+
+            case (nil, nil):
+                if first.orderIndex != second.orderIndex {
+                    return first.orderIndex < second.orderIndex
+                }
+
+                return first.title.localizedStandardCompare(second.title) == .orderedAscending
+            }
         }
     }
 
@@ -139,10 +191,14 @@ final class LibraryStore {
         chapter: SavedChapter,
         chunkIndex: Int
     ) throws {
+        let safeChunkIndex = max(0, chunkIndex)
+
         novel.lastReadChapterURL = chapter.urlString
-        novel.lastReadChunkIndex = max(0, chunkIndex)
+        novel.lastReadChunkIndex = safeChunkIndex
         novel.lastOpenedAt = .now
         novel.updatedAt = .now
+
+        chapter.lastReadChunkIndex = safeChunkIndex
 
         try context.save()
     }
@@ -152,8 +208,10 @@ final class LibraryStore {
             return nil
         }
 
+        let normalizedURL = Self.normalizeURL(lastReadURL)
+
         return novel.chapters.first {
-            Self.normalizeURL($0.urlString) == Self.normalizeURL(lastReadURL)
+            Self.normalizeURL($0.urlString) == normalizedURL
         }
     }
 
@@ -164,7 +222,8 @@ final class LibraryStore {
 
     func deleteChapter(_ chapter: SavedChapter) throws {
         if let novel = chapter.novel,
-           novel.lastReadChapterURL == chapter.urlString {
+           let lastReadURL = novel.lastReadChapterURL,
+           Self.normalizeURL(lastReadURL) == Self.normalizeURL(chapter.urlString) {
             novel.lastReadChapterURL = nil
             novel.lastReadChunkIndex = 0
         }
@@ -173,18 +232,64 @@ final class LibraryStore {
         try context.save()
     }
 
-    private static func normalizeURL(_ value: String) -> String {
+    private func updateNovel(_ novel: SavedNovel, title: String) {
+        let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !cleanedTitle.isEmpty {
+            novel.title = cleanedTitle
+        }
+
+        novel.updatedAt = .now
+        novel.lastOpenedAt = .now
+
+        try? context.save()
+    }
+
+    static func normalizeURL(_ value: String) -> String {
         guard var components = URLComponents(string: value) else {
-            return value
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         components.fragment = nil
         components.host = components.host?.lowercased()
 
-        if components.path.count > 1 && components.path.hasSuffix("/") {
+        if components.path.count > 1,
+           components.path.hasSuffix("/") {
             components.path.removeLast()
         }
 
         return components.string ?? value
+    }
+
+    static func extractChapterNumber(
+        from urlString: String,
+        title: String
+    ) -> Int? {
+        let patterns = [
+            #"(?i)chapter[-_ ]?(\d+)"#,
+            #"(?i)chap[-_ ]?(\d+)"#,
+            #"第(\d+)章"#,
+            #"(?i)\bch[-. ]?(\d+)\b"#
+        ]
+
+        for source in [urlString, title] {
+            for pattern in patterns {
+                guard let range = source.range(
+                    of: pattern,
+                    options: .regularExpression
+                ) else {
+                    continue
+                }
+
+                let match = String(source[range])
+                let digits = String(match.filter(\.isNumber))
+
+                if let number = Int(digits) {
+                    return number
+                }
+            }
+        }
+
+        return nil
     }
 }

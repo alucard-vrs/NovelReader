@@ -96,17 +96,39 @@ enum ArticleExtractor {
         let host = pageURL.host?.lowercased() ?? ""
         let pathComponents = pageURL.pathComponents.filter { $0 != "/" }
 
-        let identifier: String
-
-        if host.contains("freewebnovel.com"),
-           let novelIndex = pathComponents.firstIndex(of: "book"),
+        if host == "freewebnovel.com" || host == "www.freewebnovel.com",
+           let novelIndex = pathComponents.firstIndex(of: "novel"),
            pathComponents.indices.contains(novelIndex + 1) {
-            identifier = "\(host):\(pathComponents[novelIndex + 1])"
-        } else if host.contains("wtr-lab") || host.contains("wtrlab") {
-            identifier = "\(host):\(pageURL.deletingLastPathComponent().path)"
-        } else {
-            identifier = "\(host):\(pageURL.deletingLastPathComponent().path)"
+
+            let slug = pathComponents[novelIndex + 1]
+            let identifier = "freewebnovel.com:\(slug)"
+
+            let patterns = [
+                #"(?is)<meta\b[^>]*(?:property|name)\s*=\s*["']og:novel:book_name["'][^>]*content\s*=\s*["']([^"']+)["']"#,
+                #"(?is)<meta\b[^>]*(?:property|name)\s*=\s*["']book:name["'][^>]*content\s*=\s*["']([^"']+)["']"#
+            ]
+
+            for pattern in patterns {
+                if let value = firstCapture(in: html, pattern: pattern) {
+                    let title = plainText(from: value)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                    if !title.isEmpty {
+                        return (title, identifier)
+                    }
+                }
+            }
+
+            let title = slug
+                .replacingOccurrences(of: "-", with: " ")
+                .split(separator: " ")
+                .map { $0.capitalized }
+                .joined(separator: " ")
+
+            return (title, identifier)
         }
+
+        let identifier = "\(host):\(pageURL.deletingLastPathComponent().path)"
 
         let patterns = [
             #"(?is)<meta\b[^>]*(?:property|name)\s*=\s*["']og:novel:book_name["'][^>]*content\s*=\s*["']([^"']+)["']"#,
@@ -140,7 +162,9 @@ enum ArticleExtractor {
     private static func titleFromArticle(_ html: String) -> String? {
         guard let headingRange = elementRange(
             in: html,
-            where: { tagName, _ in tagName.caseInsensitiveCompare("h4") == .orderedSame }
+            where: { tagName, _ in
+                tagName.caseInsensitiveCompare("h4") == .orderedSame
+            }
         ) else {
             return nil
         }
@@ -150,16 +174,21 @@ enum ArticleExtractor {
     }
 
     private static func titleFromPage(_ html: String) -> String {
-        firstCapture(in: html, pattern: #"(?is)<title\b[^>]*>(.*?)</title>"#)
-            .map(plainText(from:))
-            .flatMap { $0.count >= 2 ? $0 : nil }
-            ?? "Untitled Chapter"
+        firstCapture(
+            in: html,
+            pattern: #"(?is)<title\b[^>]*>(.*?)</title>"#
+        )
+        .map(plainText(from:))
+        .flatMap { $0.count >= 2 ? $0 : nil }
+        ?? "Untitled Chapter"
     }
 
     private static func removingFirstHeading(from html: String) -> String {
         guard let headingRange = elementRange(
             in: html,
-            where: { tagName, _ in tagName.caseInsensitiveCompare("h4") == .orderedSame }
+            where: { tagName, _ in
+                tagName.caseInsensitiveCompare("h4") == .orderedSame
+            }
         ) else {
             return html
         }
@@ -234,20 +263,25 @@ enum ArticleExtractor {
 
     private static func removingUnwantedElements(from html: String) -> String {
         let unwantedTagNames: Set<String> = [
-            "script", "style", "noscript", "iframe", "canvas", "svg", "object", "embed", "subtxt"
+            "script", "style", "noscript", "iframe", "canvas",
+            "svg", "object", "embed", "subtxt"
         ]
 
         let ranges = elementRanges(in: html) { tagName, attributes in
             unwantedTagNames.contains(tagName.lowercased())
                 || attributeValue(named: "class", in: attributes)?
                     .split(whereSeparator: { $0.isWhitespace })
-                    .contains(where: { $0.caseInsensitiveCompare("reader-ad-skip") == .orderedSame }) == true
+                    .contains(where: {
+                        $0.caseInsensitiveCompare("reader-ad-skip") == .orderedSame
+                    }) == true
         }
 
         var result = html
+
         for range in ranges.sorted(by: { $0.lowerBound > $1.lowerBound }) {
             result.removeSubrange(range)
         }
+
         return result
     }
 
@@ -268,26 +302,31 @@ enum ArticleExtractor {
         var value = html
 
         value = replacing("(?is)<!--.*?-->", in: value, with: "")
+
         value = replacing(
             #"(?is)<(script|style|noscript|template|svg|canvas|iframe|object|embed)\b[^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
+
         value = replacing(
             #"(?is)<(nav|header|footer|aside|form|button|select|option|input)\b[^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
+
         value = replacing(
             #"(?is)<(div|section|ul|ol)[^>]*(?:class|id)\s*=\s*["'][^"']*(?:nav|menu|sidebar|footer|header|cookie|advert|advertisement|share|social)[^"']*["'][^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
+
         value = replacing(
             #"(?i)</?(?:p|div|article|section|main|h[1-6]|li|br|tr|blockquote|pre)\b[^>]*>"#,
             in: value,
             with: "\n"
         )
+
         value = replacing("(?is)<[^>]+>", in: value, with: "")
         value = decodeHTMLCharacters(in: value)
 
@@ -295,7 +334,11 @@ enum ArticleExtractor {
             .components(separatedBy: .newlines)
             .map { line in
                 line
-                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    .replacingOccurrences(
+                        of: #"\s+"#,
+                        with: " ",
+                        options: .regularExpression
+                    )
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             .filter { !$0.isEmpty }
@@ -305,6 +348,7 @@ enum ArticleExtractor {
 
     private static func validate(_ text: String) throws {
         let words = text.split(whereSeparator: { $0.isWhitespace })
+
         guard text.count >= 40, words.count >= 8 else {
             throw ArticleExtractorError.noReadableText
         }
@@ -345,10 +389,13 @@ enum ArticleExtractor {
                 ranges.append(range)
             }
         }
+
         return ranges
     }
 
-    private static func openingTags(in html: String) -> [(String, String, Range<String.Index>)] {
+    private static func openingTags(
+        in html: String
+    ) -> [(String, String, Range<String.Index>)] {
         guard let expression = try? NSRegularExpression(
             pattern: #"(?is)<([A-Za-z][A-Za-z0-9:-]*)\b([^>]*)>"#
         ) else {
@@ -356,13 +403,19 @@ enum ArticleExtractor {
         }
 
         let range = NSRange(html.startIndex..., in: html)
+
         return expression.matches(in: html, range: range).compactMap { match in
             guard let tagRange = Range(match.range, in: html),
                   let nameRange = Range(match.range(at: 1), in: html),
                   let attributesRange = Range(match.range(at: 2), in: html) else {
                 return nil
             }
-            return (String(html[nameRange]), String(html[attributesRange]), tagRange)
+
+            return (
+                String(html[nameRange]),
+                String(html[attributesRange]),
+                tagRange
+            )
         }
     }
 
@@ -372,6 +425,7 @@ enum ArticleExtractor {
         openingRange: Range<String.Index>
     ) -> Range<String.Index>? {
         let escapedName = NSRegularExpression.escapedPattern(for: tagName)
+
         guard let expression = try? NSRegularExpression(
             pattern: #"(?is)</?"# + escapedName + #"\b[^>]*>"#
         ) else {
@@ -380,13 +434,17 @@ enum ArticleExtractor {
 
         let searchRange = NSRange(openingRange.upperBound..., in: html)
         var depth = 1
+
         for match in expression.matches(in: html, range: searchRange) {
             guard let range = Range(match.range, in: html) else {
                 continue
             }
+
             let tag = String(html[range])
+
             if tag.hasPrefix("</") {
                 depth -= 1
+
                 if depth == 0 {
                     return openingRange.lowerBound..<range.upperBound
                 }
@@ -401,24 +459,29 @@ enum ArticleExtractor {
     private static func attributeValue(named name: String, in attributes: String) -> String? {
         let escapedName = NSRegularExpression.escapedPattern(for: name)
         let pattern = #"(?is)\b"# + escapedName + #"\s*=\s*(?:["']([^"']*)["']|([^\s>]+))"#
+
         guard let expression = try? NSRegularExpression(pattern: pattern) else {
             return nil
         }
 
         let range = NSRange(attributes.startIndex..., in: attributes)
+
         guard let match = expression.firstMatch(in: attributes, range: range) else {
             return nil
         }
+
         for index in 1...2 where match.range(at: index).location != NSNotFound {
             if let valueRange = Range(match.range(at: index), in: attributes) {
                 return decodeHTMLCharacters(in: String(attributes[valueRange]))
             }
         }
+
         return nil
     }
 
     private static func decodeHTMLCharacters(in string: String) -> String {
         var value = string
+
         let namedEntities = [
             "&nbsp;": " ",
             "&amp;": "&",
@@ -440,6 +503,7 @@ enum ArticleExtractor {
         }
 
         let range = NSRange(value.startIndex..., in: value)
+
         for match in expression.matches(in: value, range: range).reversed() {
             guard let entityRange = Range(match.range, in: value),
                   let numberRange = Range(match.range(at: 1), in: value) else {
@@ -469,6 +533,7 @@ enum ArticleExtractor {
         }
 
         let range = NSRange(string.startIndex..., in: string)
+
         guard let match = expression.firstMatch(in: string, range: range),
               let captureRange = Range(match.range(at: 1), in: string) else {
             return nil

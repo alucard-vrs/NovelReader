@@ -13,9 +13,9 @@ struct LibraryView: View {
             Group {
                 if novels.isEmpty {
                     ContentUnavailableView(
-                        "Your Library Is Empty",
+                        "Your library is empty",
                         systemImage: "books.vertical",
-                        description: Text("Novels you save while reading will appear here.")
+                        description: Text("Load a chapter to add its novel to your library.")
                     )
                 } else {
                     List {
@@ -23,39 +23,98 @@ struct LibraryView: View {
                             NavigationLink {
                                 NovelDetailView(novel: novel)
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(novel.title)
-                                        .font(.headline)
-
-                                    Text(novel.sourceDomain)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-
-                                    Text("\(novel.chapters.count) chapters")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 4)
+                                novelRow(novel)
                             }
+                            .listRowInsets(
+                                EdgeInsets(
+                                    top: 8,
+                                    leading: 16,
+                                    bottom: 8,
+                                    trailing: 16
+                                )
+                            )
                         }
                         .onDelete(perform: deleteNovels)
                     }
+                    .listStyle(.plain)
                 }
             }
             .navigationTitle("Library")
             .toolbar {
-                if !novels.isEmpty {
-                    EditButton()
+                ToolbarItem(placement: .topBarTrailing) {
+                    Text("\(novels.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
     }
 
-    private func deleteNovels(at offsets: IndexSet) {
-        for index in offsets {
-            modelContext.delete(novels[index])
+    private func novelRow(_ novel: SavedNovel) -> some View {
+        HStack(spacing: 13) {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.indigo.opacity(0.10))
+                .frame(width: 46, height: 54)
+                .overlay {
+                    Image(systemName: "book.closed.fill")
+                        .font(.title3)
+                        .foregroundStyle(.indigo)
+                }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(novel.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                Text(novel.sourceDomain)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                HStack(spacing: 10) {
+                    Label(
+                        "\(novel.chapters.count) chapters",
+                        systemImage: "text.book.closed"
+                    )
+
+                    Label(
+                        formattedListeningTime(novel.totalListeningTime ?? 0),
+                        systemImage: "headphones"
+                    )
+
+                }
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+    }
+
+    private func formattedListeningTime(_ time: TimeInterval) -> String {
+        let totalMinutes = Int(time) / 60
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+
+        if hours > 0 {
+            return "\(hours)h \(minutes)m"
         }
 
-        try? modelContext.save()
+        return "\(minutes)m"
+    }
+
+    private func deleteNovels(at offsets: IndexSet) {
+        let store = LibraryStore(context: modelContext)
+
+        for index in offsets {
+            do {
+                try store.deleteNovel(novels[index])
+            } catch {
+                continue
+            }
+        }
     }
 }

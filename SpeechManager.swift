@@ -5,6 +5,8 @@ import SwiftUI
 
 @MainActor
 final class SpeechPlaybackManager: NSObject, ObservableObject {
+    static let shared = SpeechPlaybackManager()
+
     enum PlaybackState: Sendable {
         case stopped
         case playing
@@ -13,16 +15,19 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
     private let synthesizer = AVSpeechSynthesizer()
     private let remoteCommandCenter = MPRemoteCommandCenter.shared()
+
     private var pendingSpeechRequestID: UUID?
     private var speechStartTask: Task<Void, Never>?
     private var activeUtterance: AVSpeechUtterance?
     private var chunkStartedAt: Date?
+    private var interruptionObserver: NSObjectProtocol?
     private var mustRestartCurrentChunk = false
 
     private(set) var currentChapter: Chapter?
     private var chunks: [String] = []
 
     var onProgressChanged: ((Chapter, Int) -> Void)?
+    var onListeningTimeChanged: ((Chapter, TimeInterval) -> Void)?
 
     @Published private(set) var playbackState: PlaybackState = .stopped
     @Published private(set) var completedChapterID: UUID?
@@ -34,10 +39,19 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+
         synthesizer.delegate = self
         synthesizer.usesApplicationAudioSession = true
+
         loadSettings()
         configureRemoteCommands()
+        configureAudioInterruptionObserver()
+    }
+
+    deinit {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
     }
 
     var availableVoices: [AVSpeechSynthesisVoice] {
@@ -53,6 +67,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         guard chunkCount > 0 else {
             return "No chapter loaded"
         }
+
         return "\(min(currentChunkIndex + 1, chunkCount)) / \(chunkCount)"
     }
 
@@ -60,6 +75,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         guard chunkCount > 0 else {
             return 0
         }
+
         return Double(currentChunkIndex + 1) / Double(chunkCount)
     }
 
@@ -67,26 +83,48 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         !chunks.isEmpty
     }
 
+    private func recordListeningTime() {
+        guard let startedAt = chunkStartedAt,
+              let currentChapter else {
+            return
+        }
+
+        chunkStartedAt = nil
+
+        let elapsed = Date().timeIntervalSince(startedAt)
+
+        guard elapsed > 0 else {
+            return
+        }
+
+        onListeningTimeChanged?(currentChapter, elapsed)
+    }
+
     func load(chapter: Chapter, startingAt chunkIndex: Int = 0) {
         stop()
+
         completedChapterID = nil
         currentChapter = chapter
         chunks = makeSpeechChunks(from: chapter.text)
         chunkCount = chunks.count
+
         currentChunkIndex = chunks.isEmpty
             ? 0
             : min(max(0, chunkIndex), chunks.count - 1)
+
         updateNowPlayingInfo()
         notifyProgressChanged()
     }
 
     func loadManualText(_ text: String) {
         stop()
+
         completedChapterID = nil
         currentChapter = nil
         chunks = makeSpeechChunks(from: text)
         chunkCount = chunks.count
         currentChunkIndex = 0
+
         updateNowPlayingInfo(title: "Manual Text")
     }
 
@@ -113,14 +151,21 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
     }
 
     func stop() {
+        recordListeningTime()
+
         speechStartTask?.cancel()
         speechStartTask = nil
+
         pendingSpeechRequestID = nil
-        chunkStartedAt = nil
         mustRestartCurrentChunk = false
-        synthesizer.stopSpeaking(at: .immediate)
+
         activeUtterance = nil
+        chunkStartedAt = nil
+
         playbackState = .stopped
+
+        synthesizer.stopSpeaking(at: .immediate)
+
         notifyProgressChanged()
         updateNowPlayingInfo()
     }
@@ -131,9 +176,11 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         }
 
         let nextIndex = min(currentChunkIndex + 1, chunks.count - 1)
+
         guard nextIndex != currentChunkIndex else {
             return
         }
+
         moveToChunk(at: nextIndex)
     }
 
@@ -142,8 +189,14 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
-        let hasJustStarted = chunkStartedAt.map { Date().timeIntervalSince($0) < 3 } ?? true
-        let previousIndex = hasJustStarted ? max(currentChunkIndex - 1, 0) : currentChunkIndex
+        let hasJustStarted = chunkStartedAt.map {
+            Date().timeIntervalSince($0) < 3
+        } ?? true
+
+        let previousIndex = hasJustStarted
+            ? max(currentChunkIndex - 1, 0)
+            : currentChunkIndex
+
         moveToChunk(at: previousIndex)
     }
 
@@ -151,6 +204,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         guard !chunks.isEmpty else {
             return
         }
+
         moveToChunk(at: max(currentChunkIndex - 1, 0))
     }
 
@@ -160,19 +214,33 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
     func setVoice(_ voice: AVSpeechSynthesisVoice) {
         selectedVoiceIdentifier = voice.identifier
-        UserDefaults.standard.set(voice.identifier, forKey: "selectedVoiceIdentifier")
+
+        UserDefaults.standard.set(
+            voice.identifier,
+            forKey: "selectedVoiceIdentifier"
+        )
+
         restartCurrentChunkIfNeeded()
     }
 
     func useSpeakScreenVoice() {
         selectedVoiceIdentifier = nil
-        UserDefaults.standard.removeObject(forKey: "selectedVoiceIdentifier")
+
+        UserDefaults.standard.removeObject(
+            forKey: "selectedVoiceIdentifier"
+        )
+
         restartCurrentChunkIfNeeded()
     }
 
     func setRate(_ rate: Float) {
         self.rate = rate
-        UserDefaults.standard.set(rate, forKey: "speechRate")
+
+        UserDefaults.standard.set(
+            rate,
+            forKey: "speechRate"
+        )
+
         restartCurrentChunkIfNeeded()
     }
 
@@ -181,13 +249,18 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
+        recordListeningTime()
+
         speechStartTask?.cancel()
         speechStartTask = nil
         pendingSpeechRequestID = nil
+
         playbackState = .paused
+
         if synthesizer.isSpeaking {
             synthesizer.pauseSpeaking(at: .word)
         }
+
         updateNowPlayingInfo()
     }
 
@@ -198,19 +271,24 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         }
 
         playbackState = .playing
+
         if mustRestartCurrentChunk {
             mustRestartCurrentChunk = false
             playCurrentChunk()
             updateNowPlayingInfo()
             return
         }
+
         if synthesizer.isPaused {
-            if !synthesizer.continueSpeaking() {
+            if synthesizer.continueSpeaking() {
+                chunkStartedAt = Date()
+            } else {
                 playCurrentChunk()
             }
         } else {
             playCurrentChunk()
         }
+
         updateNowPlayingInfo()
     }
 
@@ -220,12 +298,18 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         }
 
         let shouldPlay = playbackState == .playing
+
+        recordListeningTime()
+
         speechStartTask?.cancel()
         speechStartTask = nil
         pendingSpeechRequestID = nil
-        chunkStartedAt = nil
-        synthesizer.stopSpeaking(at: .immediate)
+
         activeUtterance = nil
+        chunkStartedAt = nil
+
+        synthesizer.stopSpeaking(at: .immediate)
+
         currentChunkIndex = index
         notifyProgressChanged()
 
@@ -240,15 +324,21 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         switch playbackState {
         case .playing:
             moveToChunk(at: currentChunkIndex)
+
         case .paused:
             speechStartTask?.cancel()
             speechStartTask = nil
             pendingSpeechRequestID = nil
+
             mustRestartCurrentChunk = true
-            synthesizer.stopSpeaking(at: .immediate)
+
             activeUtterance = nil
             chunkStartedAt = nil
+
+            synthesizer.stopSpeaking(at: .immediate)
+
             updateNowPlayingInfo()
+
         case .stopped:
             updateNowPlayingInfo()
         }
@@ -256,19 +346,23 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
     private func playCurrentChunk() {
         guard chunks.indices.contains(currentChunkIndex) else {
+            chunkStartedAt = nil
             playbackState = .stopped
             updateNowPlayingInfo()
             return
         }
 
         errorMessage = nil
+        chunkStartedAt = nil
         playbackState = .playing
+
         notifyProgressChanged()
 
         speechStartTask?.cancel()
 
         let requestID = UUID()
         pendingSpeechRequestID = requestID
+
         let chunk = chunks[currentChunkIndex]
 
         speechStartTask = Task { [weak self] in
@@ -286,7 +380,10 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         onProgressChanged?(currentChapter, currentChunkIndex)
     }
 
-    private func beginSpeaking(_ chunk: String, requestID: UUID) async {
+    private func beginSpeaking(
+        _ chunk: String,
+        requestID: UUID
+    ) async {
         do {
             try await configureAudioSession()
         } catch {
@@ -298,7 +395,9 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
             errorMessage = "Unable to start audio playback: \(error.localizedDescription)"
             playbackState = .stopped
+            chunkStartedAt = nil
             speechStartTask = nil
+            pendingSpeechRequestID = nil
             updateNowPlayingInfo()
             return
         }
@@ -312,6 +411,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
+
         activeUtterance = nil
 
         guard !Task.isCancelled,
@@ -345,25 +445,37 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
     private func makeSpeechChunks(from text: String) -> [String] {
         let paragraphs = text
             .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .filter {
+                !$0.isEmpty
+            }
 
         return paragraphs.flatMap(splitLongParagraph)
     }
 
     private func splitLongParagraph(_ paragraph: String) -> [String] {
         let maximumChunkLength = 900
+
         guard paragraph.count > maximumChunkLength else {
             return [paragraph]
         }
 
-        let sentences = paragraph.split(whereSeparator: { ".!?".contains($0) })
+        let sentences = paragraph.split(
+            whereSeparator: { ".!?".contains($0) }
+        )
+
         var chunks: [String] = []
         var currentChunk = ""
 
         for sentence in sentences {
-            let next = currentChunk.isEmpty ? String(sentence) : "\(currentChunk). \(sentence)"
-            if next.count > maximumChunkLength, !currentChunk.isEmpty {
+            let next = currentChunk.isEmpty
+                ? String(sentence)
+                : "\(currentChunk). \(sentence)"
+
+            if next.count > maximumChunkLength,
+               !currentChunk.isEmpty {
                 chunks.append(currentChunk)
                 currentChunk = String(sentence)
             } else {
@@ -374,6 +486,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         if !currentChunk.isEmpty {
             chunks.append(currentChunk)
         }
+
         return chunks
     }
 
@@ -381,10 +494,17 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let audioSession = AVAudioSession.sharedInstance()
+
                 do {
-                    try audioSession.setCategory(.playback, mode: .spokenAudio)
+                    try audioSession.setCategory(
+                        .playback,
+                        mode: .spokenAudio
+                    )
+
                     if #available(iOS 27.0, *) {
-                        audioSession.activate(options: []) { success, error in
+                        audioSession.activate(options: []) {
+                            success, error in
+
                             if success {
                                 continuation.resume()
                             } else {
@@ -405,7 +525,10 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
     }
 
     private func loadSettings() {
-        selectedVoiceIdentifier = UserDefaults.standard.string(forKey: "selectedVoiceIdentifier")
+        selectedVoiceIdentifier = UserDefaults.standard.string(
+            forKey: "selectedVoiceIdentifier"
+        )
+
         if UserDefaults.standard.object(forKey: "speechRate") != nil {
             rate = UserDefaults.standard.float(forKey: "speechRate")
         }
@@ -418,46 +541,114 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         remoteCommandCenter.previousTrackCommand.isEnabled = true
         remoteCommandCenter.skipBackwardCommand.isEnabled = true
         remoteCommandCenter.skipForwardCommand.isEnabled = true
+
         remoteCommandCenter.skipBackwardCommand.preferredIntervals = [5]
         remoteCommandCenter.skipForwardCommand.preferredIntervals = [5]
 
         _ = [
             remoteCommandCenter.playCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.resume() }
+                Task { @MainActor in
+                    self?.resume()
+                }
                 return .success
             },
+
             remoteCommandCenter.pauseCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.pause() }
+                Task { @MainActor in
+                    self?.pause()
+                }
                 return .success
             },
+
             remoteCommandCenter.nextTrackCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.next() }
+                Task { @MainActor in
+                    self?.next()
+                }
                 return .success
             },
+
             remoteCommandCenter.previousTrackCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.previous() }
+                Task { @MainActor in
+                    self?.previous()
+                }
                 return .success
             },
+
             remoteCommandCenter.skipBackwardCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.rewindApproximatelyFiveSeconds() }
+                Task { @MainActor in
+                    self?.rewindApproximatelyFiveSeconds()
+                }
                 return .success
             },
+
             remoteCommandCenter.skipForwardCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.forwardApproximatelyFiveSeconds() }
+                Task { @MainActor in
+                    self?.forwardApproximatelyFiveSeconds()
+                }
                 return .success
             }
         ]
     }
 
+    private func configureAudioInterruptionObserver() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor in
+                self?.handleAudioInterruption(notification)
+            }
+        }
+    }
+
+    private func handleAudioInterruption(_ notification: Notification) {
+        guard let userInfo = notification.userInfo,
+              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+            return
+        }
+
+        switch type {
+        case .began:
+            guard playbackState == .playing else {
+                return
+            }
+
+            recordListeningTime()
+
+            speechStartTask?.cancel()
+            speechStartTask = nil
+            pendingSpeechRequestID = nil
+
+            playbackState = .paused
+            updateNowPlayingInfo()
+
+        case .ended:
+            break
+
+        @unknown default:
+            break
+        }
+    }
+
     private func updateNowPlayingInfo(title: String? = nil) {
         let chapterTitle = title ?? currentChapter?.title ?? "NovelReader"
-        let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
+
+        let appName = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleDisplayName"
+        ) as? String
+            ?? Bundle.main.object(
+                forInfoDictionaryKey: "CFBundleName"
+            ) as? String
             ?? "NovelReader"
+
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: chapterTitle,
             MPMediaItemPropertyArtist: appName,
-            MPNowPlayingInfoPropertyPlaybackRate: playbackState == .playing ? Double(rate / 0.5) : 0,
+            MPNowPlayingInfoPropertyPlaybackRate: playbackState == .playing
+                ? Double(rate / 0.5)
+                : 0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: currentChunkIndex,
             MPNowPlayingInfoPropertyPlaybackQueueCount: chunkCount
         ]
@@ -470,7 +661,9 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
-        chunkStartedAt = Date()
+        if chunkStartedAt == nil {
+            chunkStartedAt = Date()
+        }
         updateNowPlayingInfo()
     }
 
@@ -481,15 +674,17 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
+        recordListeningTime()
         self.activeUtterance = nil
 
         if currentChunkIndex + 1 < chunks.count {
             currentChunkIndex += 1
             playCurrentChunk()
         } else {
-            playbackState = .stopped
             chunkStartedAt = nil
+            playbackState = .stopped
             completedChapterID = currentChapter?.id
+
             notifyProgressChanged()
             updateNowPlayingInfo()
         }
@@ -500,6 +695,24 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
               activeUtterance === utterance else {
             return
         }
+
+        self.activeUtterance = nil
+
+        guard playbackState == .playing else {
+            chunkStartedAt = nil
+            return
+        }
+
+        recordListeningTime()
+
+        speechStartTask?.cancel()
+        speechStartTask = nil
+        pendingSpeechRequestID = nil
+
+        playbackState = .stopped
+        chunkStartedAt = nil
+
+        updateNowPlayingInfo()
     }
 }
 

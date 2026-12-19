@@ -20,6 +20,7 @@
 		21738AA930D604820015938E /* NovelDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AA830D604800015938E /* NovelDetailView.swift */; };
 		21738AAB30D6060F0015938E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AAA30D6060E0015938E /* SettingsView.swift */; };
 		21738AAD30D60E160015938E /* SavedChapterPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */; };
+		21738AAF30D617880015938E /* ChapterContentLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AAE30D617870015938E /* ChapterContentLoader.swift */; };
 		21A94779307AA5BA00D549E7 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94776307AA5BA00D549E7 /* KeychainHelper.swift */; };
 		21A9477A307AA5BA00D549E7 /* WTRLabAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94777307AA5BA00D549E7 /* WTRLabAuthManager.swift */; };
 		21A9477B307AA5BA00D549E7 /* WTRLabLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94778307AA5BA00D549E7 /* WTRLabLoginView.swift */; };
@@ -55,6 +56,7 @@
 		21738AA830D604800015938E /* NovelDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelDetailView.swift; sourceTree = "<group>"; };
 		21738AAA30D6060E0015938E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedChapterPlayerView.swift; sourceTree = "<group>"; };
+		21738AAE30D617870015938E /* ChapterContentLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterContentLoader.swift; sourceTree = "<group>"; };
 		21A94776307AA5BA00D549E7 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		21A94777307AA5BA00D549E7 /* WTRLabAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTRLabAuthManager.swift; sourceTree = "<group>"; };
 		21A94778307AA5BA00D549E7 /* WTRLabLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTRLabLoginView.swift; sourceTree = "<group>"; };
@@ -120,6 +122,7 @@
 				21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */,
 				21F77C78306F28E1003976E0 /* WTRLabAPIClient.swift */,
 				21F77C7A306F28E1003976E0 /* WTRLabExtractor.swift */,
+				21738AAE30D617870015938E /* ChapterContentLoader.swift */,
 				21A94776307AA5BA00D549E7 /* KeychainHelper.swift */,
 				21A94777307AA5BA00D549E7 /* WTRLabAuthManager.swift */,
 				21A94778307AA5BA00D549E7 /* WTRLabLoginView.swift */,
@@ -277,6 +280,7 @@
 				21738AA130D6027B0015938E /* SavedNovel.swift in Sources */,
 				21738AA230D602800015938E /* SavedChapter.swift in Sources */,
 				2134ED1B306EC25F00138EB3 /* VoicePickerView.swift in Sources */,
+				21738AAF30D617880015938E /* ChapterContentLoader.swift in Sources */,
 				21738AA330D603AB0015938E /* LibraryStore.swift in Sources */,
 				21738AAB30D6060F0015938E /* SettingsView.swift in Sources */,
 			);
