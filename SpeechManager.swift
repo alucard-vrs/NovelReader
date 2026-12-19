@@ -1,3 +1,4 @@
+
 @preconcurrency import AVFoundation
 import MediaPlayer
 import SwiftUI
@@ -20,6 +21,8 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
     private(set) var currentChapter: Chapter?
     private var chunks: [String] = []
+
+    var onProgressChanged: ((Chapter, Int) -> Void)?
 
     @Published private(set) var playbackState: PlaybackState = .stopped
     @Published private(set) var completedChapterID: UUID?
@@ -64,14 +67,17 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         !chunks.isEmpty
     }
 
-    func load(chapter: Chapter) {
+    func load(chapter: Chapter, startingAt chunkIndex: Int = 0) {
         stop()
         completedChapterID = nil
         currentChapter = chapter
         chunks = makeSpeechChunks(from: chapter.text)
         chunkCount = chunks.count
-        currentChunkIndex = 0
+        currentChunkIndex = chunks.isEmpty
+            ? 0
+            : min(max(0, chunkIndex), chunks.count - 1)
         updateNowPlayingInfo()
+        notifyProgressChanged()
     }
 
     func loadManualText(_ text: String) {
@@ -115,7 +121,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         synthesizer.stopSpeaking(at: .immediate)
         activeUtterance = nil
         playbackState = .stopped
-        currentChunkIndex = 0
+        notifyProgressChanged()
         updateNowPlayingInfo()
     }
 
@@ -141,7 +147,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         moveToChunk(at: previousIndex)
     }
 
-    // AVSpeechSynthesizer does not expose exact time seeking, so these move by a chunk.
     func rewindApproximatelyFiveSeconds() {
         guard !chunks.isEmpty else {
             return
@@ -149,7 +154,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         moveToChunk(at: max(currentChunkIndex - 1, 0))
     }
 
-    // AVSpeechSynthesizer does not expose exact time seeking, so these move by a chunk.
     func forwardApproximatelyFiveSeconds() {
         next()
     }
@@ -223,6 +227,7 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         synthesizer.stopSpeaking(at: .immediate)
         activeUtterance = nil
         currentChunkIndex = index
+        notifyProgressChanged()
 
         if shouldPlay {
             playCurrentChunk()
@@ -236,7 +241,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         case .playing:
             moveToChunk(at: currentChunkIndex)
         case .paused:
-            // A paused utterance cannot adopt a new rate or voice. Resume starts this chunk anew.
             speechStartTask?.cancel()
             speechStartTask = nil
             pendingSpeechRequestID = nil
@@ -259,8 +263,8 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
 
         errorMessage = nil
         playbackState = .playing
+        notifyProgressChanged()
 
-        // Invalidate any older asynchronous speech-start operation first.
         speechStartTask?.cancel()
 
         let requestID = UUID()
@@ -272,6 +276,14 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
         }
 
         updateNowPlayingInfo()
+    }
+
+    private func notifyProgressChanged() {
+        guard let currentChapter else {
+            return
+        }
+
+        onProgressChanged?(currentChapter, currentChunkIndex)
     }
 
     private func beginSpeaking(_ chunk: String, requestID: UUID) async {
@@ -291,8 +303,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
-        // The audio-session activation is asynchronous. A newer request may
-        // have replaced this one while activation was in progress.
         guard !Task.isCancelled,
               pendingSpeechRequestID == requestID,
               playbackState == .playing else {
@@ -319,7 +329,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             utterance.prefersAssistiveTechnologySettings = true
         }
 
-        // This remains the only source of the actual speech rate.
         utterance.rate = rate
 
         guard !Task.isCancelled,
@@ -328,8 +337,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             return
         }
 
-        // Keep the exact utterance identity so delayed delegate callbacks
-        // from a previous chunk cannot advance the current chapter.
         activeUtterance = utterance
         synthesizer.speak(utterance)
         speechStartTask = nil
@@ -395,7 +402,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
                 }
             }
         }
-
     }
 
     private func loadSettings() {
@@ -469,8 +475,6 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
     }
 
     private func handleDidFinish(_ utterance: AVSpeechUtterance) {
-        // AVSpeechSynthesizer can deliver a delayed finish callback for an
-        // utterance that we already stopped. Ignore callbacks for old chunks.
         guard playbackState == .playing,
               let activeUtterance,
               activeUtterance === utterance else {
@@ -486,13 +490,12 @@ final class SpeechPlaybackManager: NSObject, ObservableObject {
             playbackState = .stopped
             chunkStartedAt = nil
             completedChapterID = currentChapter?.id
+            notifyProgressChanged()
             updateNowPlayingInfo()
         }
     }
 
     private func handleDidCancel(_ utterance: AVSpeechUtterance) {
-        // Cancellation is expected when changing speed, voice, chunk, or
-        // stopping. Do not let a delayed cancellation affect playback state.
         guard let activeUtterance,
               activeUtterance === utterance else {
             return

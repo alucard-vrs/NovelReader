@@ -13,6 +13,13 @@
 		2134ED21306ECE6400138EB3 /* ArticleExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2134ED1E306ECA4200138EB3 /* ArticleExtractor.swift */; };
 		2134ED23306F265600138EB3 /* WTRLabModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2134ED22306F265600138EB3 /* WTRLabModels.swift */; };
 		2151EC3A307017700024ED95 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2151EC39307017700024ED95 /* Assets.xcassets */; };
+		21738AA130D6027B0015938E /* SavedNovel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738A9C30D6013C0015938E /* SavedNovel.swift */; };
+		21738AA230D602800015938E /* SavedChapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738A9D30D601510015938E /* SavedChapter.swift */; };
+		21738AA330D603AB0015938E /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AA030D601D40015938E /* LibraryStore.swift */; };
+		21738AA730D6042B0015938E /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AA630D604280015938E /* LibraryView.swift */; };
+		21738AA930D604820015938E /* NovelDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AA830D604800015938E /* NovelDetailView.swift */; };
+		21738AAB30D6060F0015938E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AAA30D6060E0015938E /* SettingsView.swift */; };
+		21738AAD30D60E160015938E /* SavedChapterPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */; };
 		21A94779307AA5BA00D549E7 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94776307AA5BA00D549E7 /* KeychainHelper.swift */; };
 		21A9477A307AA5BA00D549E7 /* WTRLabAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94777307AA5BA00D549E7 /* WTRLabAuthManager.swift */; };
 		21A9477B307AA5BA00D549E7 /* WTRLabLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A94778307AA5BA00D549E7 /* WTRLabLoginView.swift */; };
@@ -41,6 +48,13 @@
 		2134ED22306F265600138EB3 /* WTRLabModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTRLabModels.swift; sourceTree = "<group>"; };
 		2151EC39307017700024ED95 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		21738A8F30D5F8EF0015938E /* NovelReaderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NovelReaderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		21738A9C30D6013C0015938E /* SavedNovel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedNovel.swift; sourceTree = "<group>"; };
+		21738A9D30D601510015938E /* SavedChapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedChapter.swift; sourceTree = "<group>"; };
+		21738AA030D601D40015938E /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		21738AA630D604280015938E /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		21738AA830D604800015938E /* NovelDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelDetailView.swift; sourceTree = "<group>"; };
+		21738AAA30D6060E0015938E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedChapterPlayerView.swift; sourceTree = "<group>"; };
 		21A94776307AA5BA00D549E7 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		21A94777307AA5BA00D549E7 /* WTRLabAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTRLabAuthManager.swift; sourceTree = "<group>"; };
 		21A94778307AA5BA00D549E7 /* WTRLabLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTRLabLoginView.swift; sourceTree = "<group>"; };
@@ -75,14 +89,35 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		21738A9B30D6012A0015938E /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				21738A9C30D6013C0015938E /* SavedNovel.swift */,
+				21738A9D30D601510015938E /* SavedChapter.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		21738A9F30D601C70015938E /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				21738AA030D601D40015938E /* LibraryStore.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
 		D10000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				D10000000000000000000002,
 				2134ED1C306ECA4100138EB3 /* Chapter.swift */,
+				21738AAA30D6060E0015938E /* SettingsView.swift */,
+				21738AA830D604800015938E /* NovelDetailView.swift */,
 				2134ED1D306ECA4200138EB3 /* WebPageLoader.swift */,
 				2134ED1E306ECA4200138EB3 /* ArticleExtractor.swift */,
 				2134ED22306F265600138EB3 /* WTRLabModels.swift */,
+				21738AA630D604280015938E /* LibraryView.swift */,
+				21738AAC30D60E140015938E /* SavedChapterPlayerView.swift */,
 				21F77C78306F28E1003976E0 /* WTRLabAPIClient.swift */,
 				21F77C7A306F28E1003976E0 /* WTRLabExtractor.swift */,
 				21A94776307AA5BA00D549E7 /* KeychainHelper.swift */,
@@ -91,6 +126,8 @@
 				2151EC39307017700024ED95 /* Assets.xcassets */,
 				21738A9030D5F8EF0015938E /* NovelReaderTests */,
 				D10000000000000000000003 /* Products */,
+				21738A9B30D6012A0015938E /* Models */,
+				21738A9F30D601C70015938E /* Storage */,
 			);
 			sourceTree = "<group>";
 		};
@@ -223,7 +260,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				2134ED20306ECE5800138EB3 /* WebPageLoader.swift in Sources */,
+				21738AAD30D60E160015938E /* SavedChapterPlayerView.swift in Sources */,
 				A10000000000000000000001 /* NovelReaderApp.swift in Sources */,
+				21738AA930D604820015938E /* NovelDetailView.swift in Sources */,
 				2134ED1F306ECE5200138EB3 /* Chapter.swift in Sources */,
 				2134ED21306ECE6400138EB3 /* ArticleExtractor.swift in Sources */,
 				2134ED23306F265600138EB3 /* WTRLabModels.swift in Sources */,
@@ -231,10 +270,15 @@
 				21A9477A307AA5BA00D549E7 /* WTRLabAuthManager.swift in Sources */,
 				21A9477D307AA5D800D549E7 /* ReaderView.swift in Sources */,
 				21A9477B307AA5BA00D549E7 /* WTRLabLoginView.swift in Sources */,
+				21738AA730D6042B0015938E /* LibraryView.swift in Sources */,
 				A10000000000000000000003 /* SpeechManager.swift in Sources */,
 				21F77C79306F28E1003976E0 /* WTRLabAPIClient.swift in Sources */,
 				21F77C7B306F28E1003976E0 /* WTRLabExtractor.swift in Sources */,
+				21738AA130D6027B0015938E /* SavedNovel.swift in Sources */,
+				21738AA230D602800015938E /* SavedChapter.swift in Sources */,
 				2134ED1B306EC25F00138EB3 /* VoicePickerView.swift in Sources */,
+				21738AA330D603AB0015938E /* LibraryStore.swift in Sources */,
+				21738AAB30D6060F0015938E /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

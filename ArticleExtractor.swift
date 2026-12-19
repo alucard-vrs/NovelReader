@@ -1,9 +1,26 @@
+
 import Foundation
 
 struct ExtractedArticle: Sendable {
     let title: String
     let text: String
     let nextURL: URL?
+    let novelTitle: String?
+    let novelIdentifier: String?
+
+    init(
+        title: String,
+        text: String,
+        nextURL: URL?,
+        novelTitle: String? = nil,
+        novelIdentifier: String? = nil
+    ) {
+        self.title = title
+        self.text = text
+        self.nextURL = nextURL
+        self.novelTitle = novelTitle
+        self.novelIdentifier = novelIdentifier
+    }
 }
 
 enum ArticleExtractor {
@@ -12,22 +29,31 @@ enum ArticleExtractor {
             return try extractFreeWebNovel(from: html, pageURL: pageURL)
         }
 
-        return try extractGeneric(from: html)
+        return try extractGeneric(from: html, pageURL: pageURL)
     }
 
     static func extract(from html: String) throws -> ExtractedArticle {
         try extractGeneric(from: html)
     }
 
-    private static func extractGeneric(from html: String) throws -> ExtractedArticle {
+    private static func extractGeneric(
+        from html: String,
+        pageURL: URL? = nil
+    ) throws -> ExtractedArticle {
         let content = preferredContent(in: html)
         let text = plainText(from: content)
         try validate(text)
 
+        let metadata = pageURL.map {
+            novelMetadata(in: html, pageURL: $0)
+        }
+
         return ExtractedArticle(
             title: titleFromPage(html),
             text: text,
-            nextURL: nil
+            nextURL: nil,
+            novelTitle: metadata?.title,
+            novelIdentifier: metadata?.identifier
         )
     }
 
@@ -52,11 +78,54 @@ enum ArticleExtractor {
         let text = chapterText(from: articleBody)
         try validate(text)
 
+        let metadata = novelMetadata(in: html, pageURL: pageURL)
+
         return ExtractedArticle(
             title: title,
             text: text,
-            nextURL: nextChapterURL(in: html, pageURL: pageURL)
+            nextURL: nextChapterURL(in: html, pageURL: pageURL),
+            novelTitle: metadata.title,
+            novelIdentifier: metadata.identifier
         )
+    }
+
+    private static func novelMetadata(
+        in html: String,
+        pageURL: URL
+    ) -> (title: String?, identifier: String) {
+        let host = pageURL.host?.lowercased() ?? ""
+        let pathComponents = pageURL.pathComponents.filter { $0 != "/" }
+
+        let identifier: String
+
+        if host.contains("freewebnovel.com"),
+           let novelIndex = pathComponents.firstIndex(of: "book"),
+           pathComponents.indices.contains(novelIndex + 1) {
+            identifier = "\(host):\(pathComponents[novelIndex + 1])"
+        } else if host.contains("wtr-lab") || host.contains("wtrlab") {
+            identifier = "\(host):\(pageURL.deletingLastPathComponent().path)"
+        } else {
+            identifier = "\(host):\(pageURL.deletingLastPathComponent().path)"
+        }
+
+        let patterns = [
+            #"(?is)<meta\b[^>]*(?:property|name)\s*=\s*["']og:novel:book_name["'][^>]*content\s*=\s*["']([^"']+)["']"#,
+            #"(?is)<meta\b[^>]*(?:property|name)\s*=\s*["']book:name["'][^>]*content\s*=\s*["']([^"']+)["']"#,
+            #"(?is)<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']+)["']"#
+        ]
+
+        for pattern in patterns {
+            if let value = firstCapture(in: html, pattern: pattern) {
+                let title = plainText(from: value)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                if !title.isEmpty {
+                    return (title, identifier)
+                }
+            }
+        }
+
+        return (nil, identifier)
     }
 
     private static func isFreeWebNovel(_ url: URL) -> Bool {
@@ -81,7 +150,7 @@ enum ArticleExtractor {
     }
 
     private static func titleFromPage(_ html: String) -> String {
-        firstCapture(in: html, pattern: "(?is)<title\\b[^>]*>(.*?)</title>")
+        firstCapture(in: html, pattern: #"(?is)<title\b[^>]*>(.*?)</title>"#)
             .map(plainText(from:))
             .flatMap { $0.count >= 2 ? $0 : nil }
             ?? "Untitled Chapter"
@@ -124,7 +193,7 @@ enum ArticleExtractor {
     private static func nextChapterURL(in html: String, pageURL: URL) -> URL? {
         let nextIsChapter = firstCapture(
             in: html,
-            pattern: "(?is)nextIsChapter\\s*:\\s*(true|false)"
+            pattern: #"(?is)nextIsChapter\s*:\s*(true|false)"#
         ).map { $0.lowercased() == "true" }
 
         guard nextIsChapter != false else {
@@ -138,7 +207,11 @@ enum ArticleExtractor {
             attributeValue(named: "href", in: tag.1)
         }
 
-        let nextURLString = linkURL ?? capture(in: html, pattern: "(?is)nextUrl\\s*:\\s*[\"'](.*?)[\"']")
+        let nextURLString = linkURL ?? capture(
+            in: html,
+            pattern: #"(?is)nextUrl\s*:\s*["'](.*?)["']"#
+        )
+
         return resolvedHTTPURL(from: nextURLString, pageURL: pageURL)
     }
 
@@ -149,6 +222,7 @@ enum ArticleExtractor {
 
         let unescaped = decodeHTMLCharacters(in: string)
             .replacingOccurrences(of: "\\/", with: "/")
+
         guard let url = URL(string: unescaped, relativeTo: pageURL)?.absoluteURL,
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
@@ -162,6 +236,7 @@ enum ArticleExtractor {
         let unwantedTagNames: Set<String> = [
             "script", "style", "noscript", "iframe", "canvas", "svg", "object", "embed", "subtxt"
         ]
+
         let ranges = elementRanges(in: html) { tagName, attributes in
             unwantedTagNames.contains(tagName.lowercased())
                 || attributeValue(named: "class", in: attributes)?
@@ -194,22 +269,22 @@ enum ArticleExtractor {
 
         value = replacing("(?is)<!--.*?-->", in: value, with: "")
         value = replacing(
-            "(?is)<(script|style|noscript|template|svg|canvas|iframe|object|embed)\\b[^>]*>.*?</\\1\\s*>",
+            #"(?is)<(script|style|noscript|template|svg|canvas|iframe|object|embed)\b[^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
         value = replacing(
-            "(?is)<(nav|header|footer|aside|form|button|select|option|input)\\b[^>]*>.*?</\\1\\s*>",
+            #"(?is)<(nav|header|footer|aside|form|button|select|option|input)\b[^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
         value = replacing(
-            "(?is)<(div|section|ul|ol)[^>]*(?:class|id)\\s*=\\s*[\"'][^\"']*(?:nav|menu|sidebar|footer|header|cookie|advert|advertisement|share|social)[^\"']*[\"'][^>]*>.*?</\\1\\s*>",
+            #"(?is)<(div|section|ul|ol)[^>]*(?:class|id)\s*=\s*["'][^"']*(?:nav|menu|sidebar|footer|header|cookie|advert|advertisement|share|social)[^"']*["'][^>]*>.*?</\1\s*>"#,
             in: value,
             with: ""
         )
         value = replacing(
-            "(?i)</?(?:p|div|article|section|main|h[1-6]|li|br|tr|blockquote|pre)\\b[^>]*>",
+            #"(?i)</?(?:p|div|article|section|main|h[1-6]|li|br|tr|blockquote|pre)\b[^>]*>"#,
             in: value,
             with: "\n"
         )
@@ -220,7 +295,7 @@ enum ArticleExtractor {
             .components(separatedBy: .newlines)
             .map { line in
                 line
-                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             .filter { !$0.isEmpty }
@@ -275,7 +350,7 @@ enum ArticleExtractor {
 
     private static func openingTags(in html: String) -> [(String, String, Range<String.Index>)] {
         guard let expression = try? NSRegularExpression(
-            pattern: "(?is)<([A-Za-z][A-Za-z0-9:-]*)\\b([^>]*)>"
+            pattern: #"(?is)<([A-Za-z][A-Za-z0-9:-]*)\b([^>]*)>"#
         ) else {
             return []
         }
@@ -298,7 +373,7 @@ enum ArticleExtractor {
     ) -> Range<String.Index>? {
         let escapedName = NSRegularExpression.escapedPattern(for: tagName)
         guard let expression = try? NSRegularExpression(
-            pattern: "(?is)</?" + escapedName + "\\b[^>]*>"
+            pattern: #"(?is)</?"# + escapedName + #"\b[^>]*>"#
         ) else {
             return nil
         }
@@ -325,7 +400,7 @@ enum ArticleExtractor {
 
     private static func attributeValue(named name: String, in attributes: String) -> String? {
         let escapedName = NSRegularExpression.escapedPattern(for: name)
-        let pattern = "(?is)\\b" + escapedName + "\\s*=\\s*(?:[\"']([^\"']*)[\"']|([^\\s>]+))"
+        let pattern = #"(?is)\b"# + escapedName + #"\s*=\s*(?:["']([^"']*)["']|([^\s>]+))"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else {
             return nil
         }
@@ -359,7 +434,7 @@ enum ArticleExtractor {
         }
 
         guard let expression = try? NSRegularExpression(
-            pattern: "&#(x[0-9A-Fa-f]+|[0-9]+);"
+            pattern: #"&#(x[0-9A-Fa-f]+|[0-9]+);"#
         ) else {
             return value
         }
